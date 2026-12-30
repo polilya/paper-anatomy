@@ -22,7 +22,7 @@ that contain `: `. Unknown fields are kept but not rendered (check warns). Missi
 | `object` | `{name, purpose, scale}` |
 | `elements`, `functions`, `links`, `interactions` | see `deconstruction.md` (elements: `id, name, role, kind, parent, principle, material, geometry, props, preparation, page`) |
 | `tests` | every test: `{name, level, type, target, object, method, conditions, result, page}`; `level`/`type` from `domain.yaml`; `object` = sample geometry and state; `target` = element id, link `a–b` or environment entity |
-| `metrics` | `{quantity, value, unit, condition, page, from_figure, function, value_type, n, sd}` — one number per item, unit exactly as in `domain.yaml → quantities` (convert, keep the original in `condition`); ranges → two items or text quantity. Optional: `function` = id (`F1`) or name of the card's function this number describes (ties it to the elements that perform it → comparison by solution); `value_type` = `measured` (default) / `bound` ("< 1 mm", "up to") / `spec` (datasheet, design target) / `cited` (from another paper); `n`, `sd` when reported |
+| `metrics` | `{quantity, value, unit, sample, factors, condition, page, element, from_figure, function, value_type, n, sd}` — one number per item, unit exactly as in `domain.yaml → quantities` (convert, keep the original in `condition`); ranges → two items or text quantity. **`sample`** = short name of the specimen, spelled the same on every number measured on it (as the paper calls it): the property map pairs two numbers only from the same sample. **`factors`** = `{<factor>: <value>}` for the comparison factors of this base (`domain.yaml → factors`, found in the user's papers, see `factors.md`); not stated in the paper → leave it out, never guess. Both on every number of a deep card. Optional: `element` = element id the number describes (`E1`) when no `function` fits; `function` = id (`F1`) or name of the card's function this number describes (ties it to the elements that perform it → comparison by solution); `value_type` = `measured` (default) / `bound` ("< 1 mm", "up to") / `spec` (datasheet, design target) / `cited` (from another paper); `n`, `sd` when reported |
 | `protocols` | see `protocols.md` (only with permission) |
 | `limitations` | what is weak or missing |
 | `builds_on` | `[{id, what}]` — earlier paper in the base this one continues |
@@ -50,5 +50,5 @@ relevance: high
 key_findings:
   - "Bending angle 90° at 2.0 N tendon force (p5)"
 metrics:
-  - {quantity: bending_angle, value: 90, unit: deg, condition: "2.0 N tendon force, in air", page: p5}
+  - {quantity: bending_angle, value: 90, unit: deg, sample: "tip Ø 3 mm", condition: "2.0 N tendon force, in air", page: p5}
 ```

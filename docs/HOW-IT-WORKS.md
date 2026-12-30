@@ -43,7 +43,7 @@ From a **paper page** you can jump to:
 | each link method (e.g. *laser welding*, *hydrogen bonding*) | every place it was used, on which materials, whether it held, with numbers |
 | each environment entity (e.g. *vessel wall*, *PBS 37 °C*) | requirements and measurements across papers |
 | each key preparation method | parameters and process windows across papers |
-| each quantity | plot over years + table with conditions and pages |
+| each quantity | plot by solution (values obtained under different conditions apart) + table with samples, conditions and pages |
 | each protocol | side-by-side comparison of how papers measured it + a checklist for your own protocol |
 | related papers | same lab, shared authors, citations, follow-ups |
 
@@ -71,17 +71,21 @@ question about it: the answer is built from the comparison hubs the tag touches.
 | What | Where |
 |---|---|
 | Structure of each studied object (elements, links, environment) | mermaid graph on the paper page |
-| Numbers per quantity across papers | `Quantity - <name>` pages: summary, min / median / max with paper and page, every value folded below; value-by-year plots only with `project.yaml → plots: {by_year: true}` |
-| Which solution performs best | `Function - <name>` → *Results by solution*: table and bar plot per quantity (metrics tied with `function:`) |
+| Numbers per quantity across papers | `Quantity - <name>`: one row per solution, one mark per value, colour = the comparison factor of your topic, your target shaded; every value folded below |
+| Which solution performs best | `Function - <name>` → *Results by solution*: table per solution (and comparison factor) + the same kind of plot |
 | The object as parts, solutions and test methods | `notes/anatomy/` from `domain.yaml → anatomy`; `kb.py graph` colours the graph view |
-| Property vs property (e.g. stiffness vs conductivity) | `Property map` — pairs set in `domain.yaml → plot_pairs` |
-| Journals: counts by category, journal × year | `Journals` page |
-| Which components meet which, how they are joined (all papers) | `Interfaces` — structure map (`plot_structure_map.png`) + tables by role and by material pair |
-| What was tried for each function | `Function x solution` — heatmap + table; columns are solution variants (the element's `principle`, else its material class) |
+| Property vs property (e.g. stiffness vs conductivity) | `Property map`: one mark per sample, both values from the same sample under matching conditions; pairs in `domain.yaml → plot_pairs`, target zone in `project.yaml → targets` |
+| Journals | table on the `Journals` page |
+| Which components meet which, how they are joined, does it hold | `Interfaces`: part × part matrix with the most used method and outcomes + tables by role and by material pair |
+| What was tried for each function, did it work | `Function x solution`: bars by outcome (only combinations that exist) + full table |
 | Everything as sortable tables | `knowledge_base.xlsx` (sheets: Papers, Journals, Elements, Functions, Links, Interactions, Tests, Metrics, Protocols, Design rules, Process windows, Relations) |
 
 Only comparable numbers are plotted: same quantity, single numeric value, unit of `domain.yaml`. Conditions still
-differ between papers (dry/wet, temperature, size) — always read the table next to the plot.
+differ between papers — always read the table next to the plot.
+
+**Comparison factors.** Which conditions must agree before two numbers are compared depends on the topic, so none is built in.
+Claude finds them in your first papers and asks you; `kb.py check` points out numbers that differ for a reason no factor names
+yet, so later papers can add new ones (`domain.yaml → factors`).
 
 ## Brief and deep cards
 | | brief | verified (deep) |

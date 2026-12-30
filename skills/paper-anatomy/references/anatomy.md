@@ -44,5 +44,5 @@ when the user has tuned the graph view themselves.
 ## Comparing solutions
 Tie numbers to functions on the cards (`metrics: - {quantity: translation_error, value: 0.2, unit: mm, function: F1,
 value_type: measured, …}`). Then each function hub gets *Results by solution*: per quantity a row per solution variant
-(median / min / max of measured values, bounds and datasheet values counted apart) and a bar plot, best first
+and value of the separating comparison factor, if any (median / min / max of measured values, bounds and datasheet values counted apart) and a plot with one mark per value, best first
 (`domain.yaml → lower_is_better`). Long format for own plots: `tables/function_results.csv`.

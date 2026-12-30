@@ -33,9 +33,11 @@ from statistics import median
 
 import yaml
 
+import plots
+
 SKILL_DIR = Path(__file__).resolve().parent.parent
 MARK = "<!-- MY NOTES: everything below this line is kept when the note is rebuilt -->"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 # ----------------------------------------------------------------------------- core vocabulary (same for every field)
 STATUSES = ["brief", "verified"]
@@ -50,11 +52,12 @@ CATCH_ALL = {"other", "none", "unknown", "not-reported", "not reported"}
 KEYS = {  # allowed keys of list items; check() warns about anything else
     "elements": {"id", "name", "role", "kind", "parent", "principle", "material", "geometry", "props", "preparation", "note", "page"},
     "preparation": {"method", "key", "steps", "parameters", "page"},
-    "functions": {"id", "function", "performed_by", "metric", "note", "page"},
+    "functions": {"id", "function", "performed_by", "metric", "outcome", "note", "page"},
     "links": {"a", "b", "class", "method", "transmits", "preparation", "tested", "outcome", "numbers", "note", "page"},
     "interactions": {"element", "entity", "type", "requirement", "tested", "result", "note", "page"},
     "tests": {"name", "level", "type", "target", "object", "method", "conditions", "result", "page"},
-    "metrics": {"quantity", "value", "unit", "condition", "from_figure", "function", "value_type", "n", "sd", "page"},
+    "metrics": {"quantity", "value", "unit", "condition", "from_figure", "function", "value_type", "n", "sd", "page",
+                "sample", "element", "factors"},
     "protocols": {"quantity", "name", "measures", "reference_state", "sample", "preparation", "environment",
                   "instrument", "procedure", "analysis", "result", "pitfalls", "missing", "our_setup", "pages"},
     "design_rules": {"variable", "range", "effect", "points", "page"},
@@ -160,6 +163,7 @@ class KB:
         self.tab = d / "tables"
         self.email = self.project.get("contact_email", "")
         self.no_plots = False   # build --no-plots: keep the PNGs already drawn, draw nothing new
+        self.drawn = set()      # PNGs used by the notes of this build; the others are stale
 
     # ---- domain vocabularies (all optional; missing = no check)
     def vocab(self, key):
@@ -174,6 +178,31 @@ class KB:
 
     def quantities(self):
         return self.domain.get("quantities") or {}
+
+    def factors(self):
+        """Comparison factors of THIS base (`domain.yaml -> factors`): what must agree before two numbers are compared.
+        They are found in the user's papers; the engine has no built-in ones.
+        {name: {"values": {label: [words found in `condition`]}, "bins": [..], "unit": str, "quantities": {..}}}"""
+        out = {}
+        for name, f in (self.domain.get("factors") or {}).items():
+            f = f if isinstance(f, dict) else {"values": f}
+            v = f.get("values") or {}
+            v = {str(k): [str(k), *map(str, as_list(w))] for k, w in v.items()} if isinstance(v, dict) else {str(k): [str(k)] for k in as_list(v)}
+            bins, unit = sorted(b for b in map(num, as_list(f.get("bins"))) if b is not None), str(f.get("unit") or "")
+            if bins:     # a numeric factor becomes ranges: bins [2, 4], unit mm -> "< 2 mm", "2–4 mm", "≥ 4 mm"
+                v = {f"{lab} {unit}".strip(): [] for lab in
+                     [f"< {bins[0]:g}", *(f"{a:g}–{b:g}" for a, b in zip(bins, bins[1:])), f"≥ {bins[-1]:g}"]}
+            out[str(name)] = {"values": v, "bins": bins, "unit": unit, "quantities": set(map(str, as_list(f.get("quantities"))))}
+        return out
+
+    def target(self, q):
+        """(min, max) the user needs for a quantity (`project.yaml -> targets`); None = no target."""
+        t = (self.project.get("targets") or {}).get(q)
+        lo, hi = (num(t.get("min")), num(t.get("max"))) if isinstance(t, dict) else (None, None)
+        return None if lo is None and hi is None else (lo, hi)
+
+    def is_log(self, q):
+        return q in as_list(self.domain.get("log_quantities"))
 
     def records(self):
         recs = {}
@@ -329,7 +358,7 @@ def cmd_peek(kb, key, what):
 
 
 # ----------------------------------------------------------------------------- survey (seed papers, before a base exists)
-NUM_RX = re.compile(r"\d[\d.,]*\s?([µumnkMG]?(?:Pa|m|S|Ω|ohm|F|V|A|g|L|s|Hz|N|J|W)\b|%|°C|wt|mol|mg|mL)")
+NUM_RX = re.compile(r"\d[\d.,]*\s?([µumnkMG]?(?:Pa|m|S|Ω|ohm|F|V|A|g|L|s|Hz|N|J|W)\b|%|°C?|deg\b|rpm\b|mmHg\b|bar\b|wt|mol|mg|mL)")
 SECTION_RX = re.compile(r"^\s*(?:\d{1,2}\.?\s+)?(experimental(?: section| procedures)?|methods?|materials and methods|"
                         r"methods and materials|results|discussion|results and discussion|conclusions?|references|"
                         r"acknowledge?ments?)\s*$", re.I)
@@ -662,6 +691,8 @@ def cmd_check(kb, quiet=False):
         for f in items(r, "functions"):
             if funcs and f.get("function") and f["function"] not in funcs:
                 NV(rid, "function", f["function"])
+            if f.get("outcome") and f["outcome"] not in OUTCOMES:
+                W(rid, f"function '{f.get('function')}': outcome '{f['outcome']}' not in {OUTCOMES}")
             for pb in as_list(f.get("performed_by")):
                 if pb not in eids:
                     W(rid, f"function '{f.get('function')}': performed_by '{pb}' not an element id")
@@ -697,8 +728,23 @@ def cmd_check(kb, quiet=False):
                 W(rid, f"metric {q}: no page")
             if m.get("function") and not fn_of(r, m["function"]):
                 W(rid, f"metric {q}: function '{m['function']}' is neither a function id nor a function of this card")
+            if m.get("element") and m["element"] not in eids:
+                W(rid, f"metric {q}: element '{m['element']}' not an element id")
+            for k, v in (m.get("factors") or {}).items() if isinstance(m.get("factors"), dict) else []:
+                f = kb.factors().get(str(k))
+                if not f:
+                    NV(rid, "factor", k)
+                elif f["bins"] and num(v) is None:
+                    W(rid, f"metric {q}: factor {k} has bins, value '{v}' is not a number")
+                elif not f["bins"] and str(v) not in f["values"]:
+                    NV(rid, f"value of factor {k}", v)
             if m.get("value_type") and m["value_type"] not in VALUE_TYPES:
                 W(rid, f"metric {q}: value_type '{m['value_type']}' not in {VALUE_TYPES}")
+        for pair in as_list(kb.domain.get("plot_pairs")):
+            if isinstance(pair, list) and len(pair) == 2:
+                why = pair_samples(kb, r, *pair)[1]
+                if why and "no common" in why:
+                    W(rid, f"property map {pair[0]} / {pair[1]}: {why}; add `sample` to these metrics")
         for p in items(r, "protocols"):
             miss = [k for k in PROTO_REQUIRED if not p.get(k)]
             if miss:
@@ -718,6 +764,9 @@ def cmd_check(kb, quiet=False):
                 W(rid, f"verified {r.get('category')} card without its lens '{want}'")
             if r.get("object_type") and not els and r.get("category") not in ("review",):
                 W(rid, "verified card with object_type but no elements (object deconstruction)")
+    for q, t in (kb.project.get("targets") or {}).items():
+        if q not in qty or not kb.target(q):
+            warn.append(f"project.yaml → targets: '{q}' must be a quantity of domain.yaml with a numeric min and / or max")
     for d, ids in dois.items():
         if len(ids) > 1:
             warn.append(f"DUPLICATE DOI {d}: {ids}")
@@ -727,15 +776,56 @@ def cmd_check(kb, quiet=False):
     nv = [f"NEW-VOCAB {k}: '{t}' — {len(ids)} card(s): {', '.join(sorted(ids)[:6])}{' …' if len(ids) > 6 else ''}"
           for (k, t), ids in sorted(grouped.items(), key=lambda x: (x[0][0], -len(x[1]), x[0][1]))]
     if not quiet:
-        for w in warn + nv:
+        for w in warn + nv + suggestions(kb, recs):
             print(w)
         print(f"\n{len(recs)} cards · {len(warn)} warnings · {len(nv)} new vocabulary terms")
         if nv:
             print("NEW-VOCAB: ask the user before adding these terms to domain.yaml (or rename them to existing terms).")
+        print("FACTOR? / PAIR? / UNUSED: propose the change to the user (references/factors.md).") if suggestions(kb, recs) else None
     return warn, nv
 
 
 # ----------------------------------------------------------------------------- relations
+def suggestions(kb, recs):
+    """What the cards themselves say about the configuration: numbers that differ for a reason no factor names,
+    quantities reported together, vocabulary nobody uses. Lines for Claude to discuss with the user, not warnings."""
+    out, met, together = [], defaultdict(list), Counter()
+    for rid, r in recs.items():
+        own = set()
+        for m in as_list(r.get("metrics")):
+            if isinstance(m, dict) and (m.get("value_type") or "measured") == "measured" and plot_value(kb, m)[0] is not None \
+                    and str(m["quantity"]).lower() not in CATCH_ALL:
+                met[m["quantity"]].append((rid, m))
+                own.add(m["quantity"])
+        together.update((a, b) for a in own for b in own if a < b)
+    for q, xs in sorted(met.items(), key=lambda x: -len(x[1])):
+        f = split_factor(kb, [m for _, m in xs])
+        if f and sum(f in factor_values(kb, m) for _, m in xs) >= len(xs) / 2:
+            continue
+        by = defaultdict(list)
+        for rid, m in xs:
+            by[metric_solution(kb, recs[rid], m)].append((num(m["value"]), cell(m.get("condition"))))
+        for sol, vs in sorted(by.items(), key=lambda x: -len(x[1])):
+            lo, hi = min(v for v, _ in vs), max(v for v, _ in vs)
+            conds = list(dict.fromkeys(c for _, c in vs if c))
+            if sol != "?" and len(vs) >= 3 and len(conds) >= 2 and lo > 0 and hi / lo >= 2:
+                out.append(f"FACTOR? {q}: '{sol}' spans {lo:g}–{hi:g} {kb.quantities()[q]} in {len(vs)} values and no factor separates most of them; "
+                           "conditions on the cards: " + " | ".join(c[:60] for c in conds[:6]))
+                break
+    have = {frozenset(map(str, p)) for p in as_list(kb.domain.get("plot_pairs")) if isinstance(p, list)}
+    out += [f"PAIR? {a} / {b}: reported together in {n} papers — a property map may show the trade-off"
+            for (a, b), n in together.most_common() if n >= 4 and frozenset((a, b)) not in have][:3]
+    if sum(r.get("status") == "verified" for r in recs.values()) >= 5:
+        used = {m.get("quantity") for r in recs.values() for m in as_list(r.get("metrics")) if isinstance(m, dict)}
+        idle = [q for q in kb.quantities() if q not in used and q not in CATCH_ALL]
+        if idle:
+            out.append("UNUSED quantities (no card reports them): " + ", ".join(idle))
+        seen = {k for xs in met.values() for _, m in xs for k in factor_values(kb, m)}
+        if set(kb.factors()) - seen:
+            out.append("UNUSED factors: " + ", ".join(sorted(set(kb.factors()) - seen)))
+    return out
+
+
 def compute_relations(kb, recs):
     ids = sorted(recs)
     texts = {i: kb.text(recs[i].get("sha", "")).lower() for i in ids}
@@ -987,167 +1077,192 @@ def build_xlsx(kb, T, journals):
         wb.save(kb.dir / "knowledge_base.xlsx")
 
 
-# ----------------------------------------------------------------------------- plots
-def build_plots(kb, recs, journals):
-    """PNG plots embedded in the notes. Only comparable points: same quantity, numeric value, the unit of domain.yaml.
-    Value-by-year scatter plots are drawn only with `project.yaml → plots: {by_year: true}`: the year rarely explains
-    a difference in a quantity; comparisons by solution variant are on the function pages (result_plot)."""
-    by_year = bool((kb.project.get("plots") or {}).get("by_year"))
-    if kb.no_plots:
-        P = kb.notes / "plots"
-        made = {"_skipped": {}}
-        for q in kb.quantities():
-            if by_year and (P / f"plot_metric_{slug(q)}.png").exists():
-                made[("metric", q)] = f"plot_metric_{slug(q)}.png"
-        for pair in as_list(kb.domain.get("plot_pairs")):
-            if isinstance(pair, list) and len(pair) == 2 and (P / f"plot_map_{slug(pair[0])}_vs_{slug(pair[1])}.png").exists():
-                made[("map", *pair)] = f"plot_map_{slug(pair[0])}_vs_{slug(pair[1])}.png"
-        for k in ("journals_counts", "journals_years"):
-            if (P / f"plot_{k}.png").exists():
-                made[k] = f"plot_{k}.png"
-        return made
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        print("(matplotlib missing — no plots)")
-        return {}
-    out = kb.notes / "plots"
-    out.mkdir(parents=True, exist_ok=True)
-    qty = kb.quantities()
-    logq = set(as_list(kb.domain.get("log_quantities")))
-    cats = sorted({r.get("category") or "?" for r in recs.values()})
-    cmap = plt.get_cmap("tab10")
-    color = {c: cmap(i % 10) for i, c in enumerate(cats)}
-    made = {}
-    pts = defaultdict(list)       # quantity -> [(year, value, id, category, from_figure, condition)]
-    skipped = defaultdict(list)   # quantity -> [(id, reason)]
-    for rid, r in recs.items():
-        for m in as_list(r.get("metrics")):
-            if not isinstance(m, dict) or m.get("quantity") not in qty or qty[m["quantity"]] == "text":
-                continue
-            q, v = m["quantity"], num(m.get("value"))
-            if v is None:
-                skipped[q].append((rid, f"value '{m.get('value')}' is not a single number"))
-            elif m.get("unit") != qty[q]:
-                skipped[q].append((rid, f"unit {m.get('unit')} ≠ {qty[q]}"))
-            elif not r.get("year"):
-                skipped[q].append((rid, "no year"))
-            else:
-                pts[q].append((int(r["year"]), v, rid, r.get("category") or "?", bool(m.get("from_figure")), m.get("condition", "")))
-    for q, P in (pts.items() if by_year else []):
-        fig, ax = plt.subplots(figsize=(7, 4.2))
-        for c in cats:
-            sub = [p for p in P if p[3] == c]
-            if not sub:
-                continue
-            for hollow in (False, True):
-                s2 = [p for p in sub if p[4] == hollow]
-                if s2:
-                    ax.scatter([p[0] for p in s2], [p[1] for p in s2], s=40, label=c if not hollow else None,
-                               facecolors="none" if hollow else color[c], edgecolors=color[c], linewidths=1.2)
-        for p in P:
-            ax.annotate(p[2], (p[0], p[1]), fontsize=6, xytext=(3, 2), textcoords="offset points", alpha=0.8)
-        vals = [p[1] for p in P if p[1] > 0]
-        if q in logq or (vals and len(vals) == len(P) and max(vals) / min(vals) > 100):
-            ax.set_yscale("log")
-        ax.set_xlabel("Year")
-        ax.set_ylabel(f"{q} ({qty[q]})")
-        ax.set_title(f"{q} reported in the knowledge base (n = {len(P)})", fontsize=10)
-        ax.legend(fontsize=7, frameon=False, title="category", title_fontsize=7)
-        ax.grid(alpha=0.25)
-        fig.text(0.01, 0.01, "Hollow markers: values read from figures. Conditions differ between papers — see table.",
-                 fontsize=6, alpha=0.7)
-        fig.tight_layout()
-        name = f"plot_metric_{slug(q)}.png"
-        fig.savefig(out / name, dpi=150)
-        plt.close(fig)
-        made[("metric", q)] = name
-    # property maps (pairs from domain.yaml): one point per paper = first value of each quantity in that paper
-    for pair in as_list(kb.domain.get("plot_pairs")):
-        if not isinstance(pair, list) or len(pair) != 2:
+# ----------------------------------------------------------------------------- plots (drawing itself: plots.py)
+def draw(kb, name, fn, *args, **kw):
+    """Draw notes/plots/<name> with a function of plots.py; the file name when the picture exists, else None."""
+    name = name.replace(" ", "_")
+    path = kb.notes / "plots" / name
+    if not (path.exists() if kb.no_plots else fn(path, *args, **kw)):
+        return None
+    kb.drawn.add(name)
+    return name
+
+
+def drop_stale_plots(kb):
+    """notes/plots is generated: remove pictures that no note uses any more (renamed terms, retired plot types)."""
+    if kb.no_plots or not plots.pyplot():
+        return
+    for p in (kb.notes / "plots").glob("plot_*.png"):
+        if p.name not in kb.drawn:
+            p.unlink()
+
+
+def factor_values(kb, m):
+    """{factor: (value, inferred)} of a metric: its `factors`, else the only value whose words occur in `condition`.
+    A condition that names two values of one factor is not guessed. Factors limited to other quantities are left out."""
+    out, own, c = {}, m.get("factors") if isinstance(m.get("factors"), dict) else {}, str(m.get("condition") or "")
+    for name, f in kb.factors().items():
+        if f["quantities"] and m.get("quantity") not in f["quantities"]:
             continue
-        x, y = pair
-        P = []
-        for rid, r in recs.items():
-            vx = next((num(m.get("value")) for m in as_list(r.get("metrics")) if isinstance(m, dict)
-                       and m.get("quantity") == x and m.get("unit") == qty.get(x) and num(m.get("value")) is not None), None)
-            vy = next((num(m.get("value")) for m in as_list(r.get("metrics")) if isinstance(m, dict)
-                       and m.get("quantity") == y and m.get("unit") == qty.get(y) and num(m.get("value")) is not None), None)
-            if vx is not None and vy is not None:
-                P.append((vx, vy, rid, r.get("category") or "?"))
-        if len(P) < 2:
+        labels = list(f["values"])
+        if own.get(name) not in (None, ""):
+            v = num(own[name]) if f["bins"] else None
+            out[name] = (labels[sum(v >= b for b in f["bins"])] if v is not None else str(own[name]), False)
             continue
-        fig, ax = plt.subplots(figsize=(6, 5))
-        for c in cats:
-            s2 = [p for p in P if p[3] == c]
-            if s2:
-                ax.scatter([p[0] for p in s2], [p[1] for p in s2], s=40, color=color[c], label=c)
-        for p in P:
-            ax.annotate(p[2], (p[0], p[1]), fontsize=6, xytext=(3, 2), textcoords="offset points")
-        for setter, q, vals in ((ax.set_xscale, x, [p[0] for p in P]), (ax.set_yscale, y, [p[1] for p in P])):
-            if q in logq or (min(vals) > 0 and max(vals) / min(vals) > 100):
-                setter("log")
-        ax.set_xlabel(f"{x} ({qty.get(x)})")
-        ax.set_ylabel(f"{y} ({qty.get(y)})")
-        ax.set_title(f"{y} vs {x} (one point per paper, n = {len(P)})", fontsize=10)
-        ax.legend(fontsize=7, frameon=False)
-        ax.grid(alpha=0.25)
-        fig.tight_layout()
-        name = f"plot_map_{slug(x)}_vs_{slug(y)}.png"
-        fig.savefig(out / name, dpi=150)
-        plt.close(fig)
-        made[("map", x, y)] = name
-    # journals: papers per journal (stacked by category) and journal × year
-    if journals:
-        top = [j for j in journals if j["journal"] != "(unknown)"][:15]
-        if top:
-            byj = {j["journal"]: set(j["papers"].split(", ")) for j in top}
-            fig, ax = plt.subplots(figsize=(7, 0.35 * len(top) + 1.2))
-            left = [0] * len(top)
-            for c in cats:
-                vals = [sum(1 for p in byj[j["journal"]] if p in recs and (recs[p].get("category") or "?") == c) for j in top]
-                if any(vals):
-                    ax.barh(range(len(top)), vals, left=left, color=color[c], label=c)
-                    left = [a + b for a, b in zip(left, vals)]
-            ax.set_yticks(range(len(top)))
-            ax.set_yticklabels([j["journal"][:45] for j in top], fontsize=7)
-            ax.invert_yaxis()
-            ax.set_xlabel("Papers in the knowledge base")
-            ax.legend(fontsize=7, frameon=False, title="category", title_fontsize=7)
-            ax.set_title("Most frequent journals", fontsize=10)
-            fig.tight_layout()
-            fig.savefig(out / "plot_journals_counts.png", dpi=150)
-            plt.close(fig)
-            made["journals_counts"] = "plot_journals_counts.png"
-            years = sorted({int(recs[p]["year"]) for j in top for p in byj[j["journal"]] if p in recs and recs[p].get("year")})
-            if years:
-                import numpy as np
-                M = np.zeros((len(top), len(years)))
-                for i, j in enumerate(top):
-                    for p in byj[j["journal"]]:
-                        if p in recs and recs[p].get("year"):
-                            M[i, years.index(int(recs[p]["year"]))] += 1
-                fig, ax = plt.subplots(figsize=(max(5, 0.35 * len(years) + 3), 0.35 * len(top) + 1.4))
-                im = ax.imshow(M, aspect="auto", cmap="Blues")
-                ax.set_xticks(range(len(years)))
-                ax.set_xticklabels(years, fontsize=7, rotation=90)
-                ax.set_yticks(range(len(top)))
-                ax.set_yticklabels([j["journal"][:45] for j in top], fontsize=7)
-                for i in range(len(top)):
-                    for k in range(len(years)):
-                        if M[i, k]:
-                            ax.text(k, i, int(M[i, k]), ha="center", va="center", fontsize=6,
-                                    color="white" if M[i, k] > M.max() / 2 else "black")
-                ax.set_title("Papers per journal and year", fontsize=10)
-                fig.colorbar(im, ax=ax, shrink=0.6)
-                fig.tight_layout()
-                fig.savefig(out / "plot_journals_years.png", dpi=150)
-                plt.close(fig)
-                made["journals_years"] = "plot_journals_years.png"
-    made["_skipped"] = skipped if by_year else {}
-    return made
+        hit = [k for k, words in f["values"].items()
+               if any(re.search(rf"(?<!\w)(?<!not )(?<!non-){re.escape(w)}(?![\w-])", c, re.I) for w in words)]
+        if len(hit) == 1:
+            out[name] = (hit[0], True)
+    return out
+
+
+def shown_factors(kb, m):
+    return "; ".join(f"{k}: {v}" + (" (from condition)" if inferred else "") for k, (v, inferred) in factor_values(kb, m).items())
+
+
+def split_factor(kb, metrics):
+    """The factor that separates these numbers in a plot or table: one declared for this very quantity first, then the
+    one stated for most values; it must take at least two values here. None = nothing to separate."""
+    best, vals = None, [factor_values(kb, m) for m in metrics]
+    for name, f in kb.factors().items():
+        got = [v[name][0] for v in vals if name in v]
+        if len(set(got)) >= 2 and (best is None or (bool(f["quantities"]), len(got)) > best[0]):
+            best = ((bool(f["quantities"]), len(got)), name)
+    return best[1] if best else None
+
+
+def level_of(kb, m, factor):
+    return factor_values(kb, m).get(factor, (plots.UNSTATED, 0))[0] if factor else ""
+
+
+def levels_of(kb, factor):
+    return list(kb.factors()[factor]["values"]) if factor else []
+
+
+def material_tag(kb, text):
+    nm = norm(text)
+    tags = sorted(as_list((kb.domain.get("tags") or {}).get("materials")), key=lambda t: -len(norm(t)))
+    return next((t for t in tags if len(norm(t)) > 2 and norm(t) in nm), None)
+
+
+def metric_solution(kb, r, m):
+    """Which solution a number belongs to: its `element`, else the elements performing its `function`, else a material
+    tag in its `sample`, else the only element or the only material tag of the card. '?' = cannot be told."""
+    if m.get("element") and elem(r, m["element"]):
+        return variant(kb, elem(r, m["element"]))
+    f = fn_of(r, m["function"]) if m.get("function") else {}
+    vs = sorted({variant(kb, elem(r, x)) for x in as_list(f.get("performed_by")) if elem(r, x)})
+    if vs:
+        return " + ".join(vs)
+    tag = material_tag(kb, m.get("sample") or "")
+    if tag:
+        return tag
+    els = [e for e in as_list(r.get("elements")) if isinstance(e, dict)]
+    if len(els) == 1:
+        return variant(kb, els[0])
+    mats = set(as_list((kb.domain.get("tags") or {}).get("materials"))) & set(as_list(r.get("topics")))
+    return mats.pop() if len(mats) == 1 and not els else "?"
+
+
+def plot_value(kb, m):
+    """(number, None) or (None, reason) — why a metric cannot be drawn."""
+    unit, v = kb.quantities().get(m.get("quantity")), num(m.get("value"))
+    if v is None:
+        return None, f"value '{m.get('value')}' is not a single number"
+    if m.get("unit") != unit:
+        return None, f"unit {m.get('unit')} ≠ {unit}"
+    return v, None
+
+
+def strip_rows(kb, recs, pairs):
+    """[(paper, metric)] -> rows for plots.strip, [(paper, reason)] of what could not be drawn, the separating factor."""
+    rows, skipped, factor = [], [], split_factor(kb, [m for _, m in pairs])
+    for rid, m in pairs:
+        v, why = plot_value(kb, m)
+        if why:
+            skipped.append((rid, why))
+        else:
+            rows.append({"solution": metric_solution(kb, recs[rid], m), "value": v, "level": level_of(kb, m, factor), "paper": rid,
+                         "measured": (m.get("value_type") or "measured") == "measured"})
+    return rows, skipped, factor
+
+
+def pair_samples(kb, r, x, y):
+    """Points (x, y) of one card, only from the SAME sample and never across different values of a comparison factor.
+    Metrics are matched by `sample`. Without it a pair is accepted only when the card has exactly one measured value of
+    each quantity, in total or for one set of factor values (marked as assumed); anything else is reported, never
+    guessed. Returns (points, reason or None)."""
+    ms = [m for m in as_list(r.get("metrics")) if isinstance(m, dict) and (m.get("value_type") or "measured") == "measured"
+          and m.get("quantity") in (x, y) and plot_value(kb, m)[0] is not None]
+    X, Y = ([m for m in ms if m["quantity"] == q] for q in (x, y))
+    if not X or not Y:
+        return [], None
+    fv = lambda m: {k: v[0] for k, v in factor_values(kb, m).items()}
+    shared = {k for k, f in kb.factors().items() if not f["quantities"] or {x, y} <= f["quantities"]}   # factors that apply to both
+    by = defaultdict(lambda: ([], []))
+    for i, side in enumerate((X, Y)):
+        for m in side:
+            if m.get("sample"):
+                by[norm(m["sample"])][i].append(m)
+    groups = [(a, b, False) for a, b in by.values() if a and b]
+    if not groups and not any(m.get("sample") for m in X + Y):     # older cards: one value of each per set of factor values
+        keyed = [defaultdict(list), defaultdict(list)]
+        for i, side in enumerate((X, Y)):
+            for m in side:
+                keyed[i][tuple(sorted((k, v) for k, v in fv(m).items() if k in shared))].append(m)
+        groups = [(keyed[0][k], keyed[1][k], True) for k in sorted(set(keyed[0]) & set(keyed[1])) if k and len(keyed[0][k]) == len(keyed[1][k]) == 1]
+    if not groups:
+        if len(X) > 1 or len(Y) > 1:
+            return [], f"{len(X)} × {len(Y)} values, no common `sample` — which belong together is unknown"
+        if X[0].get("sample") and Y[0].get("sample"):
+            return [], "measured on different samples"
+        groups = [(X, Y, True)]
+    pts, why = [], None
+    for a, b, assumed in groups:
+        cells, clash = defaultdict(lambda: ([], [], [False])), None
+        for mx in a:
+            for my in b:
+                fx, fy = fv(mx), fv(my)
+                bad = next((k for k in fx if k in fy and fx[k] != fy[k]), None)
+                if bad:
+                    clash = f"{bad} differs: {x} at '{fx[bad]}', {y} at '{fy[bad]}'"
+                    continue
+                c = cells[tuple(sorted({**fx, **fy}.items()))]
+                c[0].append(mx) if not any(m is mx for m in c[0]) else None
+                c[1].append(my) if not any(m is my for m in c[1]) else None
+                c[2][0] |= any((k in fx) != (k in fy) for k in shared)     # stated for one of the two only
+        why = why or (clash if not cells else None)
+        for key, (va, vb, half) in cells.items():
+            sol = next((v for v in (metric_solution(kb, r, m) for m in va + vb) if v != "?"), "?")
+            pts.append({"x": median(num(m["value"]) for m in va), "y": median(num(m["value"]) for m in vb), "paper": r["id"],
+                        "sample": next((m["sample"] for m in va + vb if m.get("sample")), ""), "solution": sol,
+                        "factors": "; ".join(f"{k}: {v}" for k, v in key), "assumed": assumed or half[0],
+                        "pages": ", ".join(dict.fromkeys(str(m["page"]) for m in va + vb if m.get("page")))})
+    return pts, why
+
+
+def map_section(kb, recs, x, y):
+    qty, pts, skipped = kb.quantities(), [], []
+    for rid, r in sorted(recs.items()):
+        p, why = pair_samples(kb, r, x, y)
+        pts += p
+        if why:
+            skipped.append((rid, why))
+    if not pts and not skipped:
+        return []
+    out = [f"## {y} vs {x}", ""]
+    if len(pts) >= 2:
+        lab = lambda q: f"{str(q).replace('_', ' ')} ({qty.get(q)})"
+        pic = draw(kb, f"plot_map_{slug(x)}_vs_{slug(y)}.png", plots.prop_map, f"{y.replace('_', ' ')} vs {x.replace('_', ' ')}".capitalize(),
+                   lab(x), lab(y), pts, logx=kb.is_log(x), logy=kb.is_log(y), tx=kb.target(x), ty=kb.target(y))
+        out += [f"![[{pic}]]", ""] if pic else []
+    if pts:
+        out += [full_table("Every sample", ["paper", "sample", "solution", f"{x} ({qty.get(x)})", f"{y} ({qty.get(y)})", "factors", "pairing", "page"],
+                           [[f"[[{p['paper']}]]", p["sample"], p["solution"], f"{p['x']:g}", f"{p['y']:g}", p["factors"],
+                             "assumed" if p["assumed"] else "same sample", p["pages"]] for p in pts])]
+    if skipped:
+        out += ["**Not drawn** — a common `sample` (and matching `factors`) is needed on these metrics:", "", mdtable(["paper", "reason"], [[f"[[{a}]]", b] for a, b in skipped])]
+    return out
 
 
 # ----------------------------------------------------------------------------- Obsidian notes
@@ -1319,35 +1434,42 @@ def function_results(kb, recs):
             f = fn_of(r, m["function"])
             if not f.get("function"):
                 continue
-            vs = sorted({variant(kb, elem(r, x)) for x in as_list(f.get("performed_by"))}) or ["?"]
-            row = {"function": f["function"], "quantity": m["quantity"], "variant": " + ".join(vs), "paper": rid,
+            row = {"function": f["function"], "quantity": m["quantity"], "variant": metric_solution(kb, r, m), "paper": rid,
                    "year": r.get("year"), "value": m.get("value"), "unit": m.get("unit"),
-                   "value_type": m.get("value_type") or "measured", "n": m.get("n"), "sd": m.get("sd"),
+                   "value_type": m.get("value_type") or "measured",
+                   "sample": m.get("sample"), "factors": shown_factors(kb, m), "metric": m, "n": m.get("n"), "sd": m.get("sd"),
                    "condition": m.get("condition"), "page": m.get("page")}
             out[f["function"]][m["quantity"]].append(row)
             flat.append(row)
-    write_csv(kb.tab / "function_results.csv", flat)
+    write_csv(kb.tab / "function_results.csv", [{k: v for k, v in x.items() if k != "metric"} for x in flat])
     return out
 
 
-def result_rows(kb, fn, q, R):
-    """One quantity of one function: a row per solution variant, best first, and a bar plot."""
+def result_rows(kb, fn, q, R, picture=True):
+    """One quantity of one function: a row per solution variant (and value of the separating factor), best first, and the strip plot."""
     qty = kb.quantities()
     low = q in set(as_list(kb.domain.get("lower_is_better")))
-    by = defaultdict(list)
+    ok = lambda x: num(x["value"]) is not None and x["unit"] == qty.get(q)
+    factor, by = split_factor(kb, [x["metric"] for x in R]), defaultdict(list)
+    lev = lambda x: level_of(kb, x["metric"], factor)
     for x in R:
-        by[x["variant"]].append(x)
-    meas = {v: sorted(a for a in (num(x["value"]) for x in xs if x["value_type"] == "measured" and x["unit"] == qty.get(q)) if a is not None)
-            for v, xs in by.items()}
-    order = sorted(by, key=lambda v: (not meas[v], (median(meas[v]) if meas[v] else 0) * (1 if low else -1)))
-    rows = [[v, " ".join(f"[[{p}]]" for p in sorted({x["paper"] for x in by[v]})), len(meas[v]),
-             f"{median(meas[v]):g}" if meas[v] else "", f"{meas[v][0]:g}" if meas[v] else "", f"{meas[v][-1]:g}" if meas[v] else "",
-             ", ".join(f"{k} {c}" for k, c in Counter(x["value_type"] for x in by[v] if x["value_type"] != "measured").items())]
-            for v in order]
+        by[(x["variant"], lev(x))].append(x)
+    pts = [{"solution": x["variant"], "value": num(x["value"]), "level": lev(x), "paper": x["paper"],
+            "measured": x["value_type"] == "measured"} for x in R if ok(x)]
+    ref, order = plots.rank(pts, levels_of(kb, factor), low)
+    order += [v for v in dict.fromkeys(x["variant"] for x in R) if v not in order]
+    rows = []
+    for v, st in sorted(by, key=lambda k: (order.index(k[0]), k[1] != ref, k[1])):
+        xs = by[(v, st)]
+        m = sorted(num(x["value"]) for x in xs if ok(x) and x["value_type"] == "measured")
+        rows.append([v, *([st] if factor else []), " ".join(f"[[{p}]]" for p in sorted({x["paper"] for x in xs})), len(m), f"{median(m):g}" if m else "",
+                     f"{m[0]:g}" if m else "", f"{m[-1]:g}" if m else "",
+                     ", ".join(f"{k} {c}" for k, c in Counter(x["value_type"] for x in xs if x["value_type"] != "measured").items())])
     out = [("Lower is better" if low else "Higher first (list the quantity in `domain.yaml → lower_is_better` if lower is better)")
-           + f"; unit {qty.get(q, '?')}; statistics over measured values only.", "",
-           mdtable(["solution", "papers", "measured", "median", "min", "max", "other values"], rows)]
-    pic = result_plot(kb, fn, q, by, order, low)
+           + (f"; ordered within {factor}: {ref}" if factor else "") + f"; unit {qty.get(q, '?')}; statistics over measured values only.", "",
+           mdtable(["solution", *([factor] if factor else []), "papers", "measured", "median", "min", "max", "other values"], rows)]
+    pic = picture and draw(kb, f"plot_result_{slug(fn)}_{slug(q)}.png", plots.strip, f"{fn}: {q.replace('_', ' ')} by solution",
+                           f"{q.replace('_', ' ')} ({qty.get(q)})", pts, factor, levels_of(kb, factor), low=low, log=kb.is_log(q), target=kb.target(q))
     return out + ([f"![[{pic}]]"] if pic else []) + [""]
 
 
@@ -1358,44 +1480,6 @@ def result_section(kb, D, fn):
     for q, R in sorted(D.items()):
         out += [f"### {L('Quantity', q)}", *result_rows(kb, fn, q, R)]
     return out
-
-
-def result_plot(kb, fn, q, by, order, low):
-    """Bars = median of measured values per solution variant; dots = papers (hollow = bound / datasheet / cited)."""
-    qty = kb.quantities()
-    name = f"plot_result_{slug(fn)}_{slug(q)}.png".replace(" ", "_")
-    path = kb.notes / "plots" / name
-    pts = {v: [(num(x["value"]), x) for x in by[v] if x["unit"] == qty.get(q) and num(x["value"]) is not None] for v in order}
-    if sum(any(x["value_type"] == "measured" for _, x in pts[v]) for v in order) < 2:
-        return None
-    if kb.no_plots:
-        return name if path.exists() else None
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        return None
-    fig, ax = plt.subplots(figsize=(max(5, 0.9 * len(order) + 2), 4))
-    for i, v in enumerate(order):
-        m = [a for a, x in pts[v] if x["value_type"] == "measured"]
-        if m:
-            ax.bar(i, median(m), width=0.6, color="#9ec5e8")
-        for a, x in pts[v]:
-            ax.scatter(i, a, s=28, zorder=3, edgecolors="#1f4e79", facecolors="none" if x["value_type"] != "measured" else "#1f4e79")
-            ax.annotate(x["paper"], (i, a), fontsize=6, xytext=(4, 0), textcoords="offset points")
-    ax.set_xticks(range(len(order)))
-    ax.set_xticklabels([str(v)[:24] for v in order], rotation=30, ha="right", fontsize=7)
-    ax.set_ylabel(f"{q} ({qty.get(q)})")
-    ax.set_title(f"{fn}: {q} by solution", fontsize=10)
-    ax.grid(axis="y", alpha=0.25)
-    fig.text(0.01, 0.01, "Bar = median of measured values · filled = measured · hollow = bound / datasheet / cited"
-             + (" · lower is better" if low else ""), fontsize=6, alpha=0.7)
-    fig.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return name
 
 
 ELEMENT_HEAD = {"preparation": "made by", "props": "properties"}
@@ -1489,9 +1573,9 @@ def paper_note(kb, r, rel_by):
                  *[element_cells(kb, r, e).get(c, e.get(c)) for c in cols], e.get("page")] for e in els]
         s += [mermaid(r), "", "### Elements", mdtable(*drop_empty(head, rows, {"id", "element", "role", "page"}))]
         if r.get("functions"):
-            s += ["### Functions", mdtable(["function", "performed by", "metric", "page"],
+            s += ["### Functions", mdtable(["function", "performed by", "metric", "outcome", "page"],
                                            [[L("Function", f.get("function")), ", ".join(ename(r, x) for x in as_list(f.get("performed_by"))),
-                                             f.get("metric"), f.get("page")] for f in as_list(r["functions"]) if isinstance(f, dict)])]
+                                             f.get("metric"), f.get("outcome"), f.get("page")] for f in as_list(r["functions"]) if isinstance(f, dict)])]
         if r.get("links"):
             s += ["### Links between elements", mdtable(["between", "class", "method", "transmits", "outcome", "numbers", "page"],
                                                          [[f"{ename(r, l.get('a'))} — {ename(r, l.get('b'))}", l.get("class"),
@@ -1565,88 +1649,13 @@ def variant(kb, e):
         return str(e["principle"])
     mat = str(e.get("material") or "")
     if mat:
-        nm = norm(mat)
-        tags = sorted(as_list((kb.domain.get("tags") or {}).get("materials")), key=lambda t: -len(norm(t)))
-        hit = next((t for t in tags if len(norm(t)) > 2 and norm(t) in nm), None)
-        if hit:
-            return hit
+        if material_tag(kb, mat):
+            return material_tag(kb, mat)
         return re.split(r"[\s,;/(]+", mat.strip())[0][:24] or "?"
     return str(e.get("role") or "?")
 
 
-def heatmap(kb, name, rows, cols, M, title):
-    """Count matrix as a PNG in notes/plots; returns the file name or None."""
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        import numpy as np
-    except ImportError:
-        return None
-    if not rows or not cols:
-        return None
-    if kb.no_plots:
-        return name if (kb.notes / "plots" / name).exists() else None
-    A = np.array(M, dtype=float)
-    fig, ax = plt.subplots(figsize=(max(6, 0.55 * len(cols) + 3), 0.45 * len(rows) + 1.8))
-    ax.imshow(A, aspect="auto", cmap="Blues")
-    ax.set_xticks(range(len(cols)))
-    ax.set_xticklabels([str(c)[:22] for c in cols], rotation=45, ha="right", fontsize=7)
-    ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels([str(r)[:40] for r in rows], fontsize=7)
-    for i in range(A.shape[0]):
-        for j in range(A.shape[1]):
-            if A[i, j]:
-                ax.text(j, i, int(A[i, j]), ha="center", va="center", fontsize=7,
-                        color="white" if A[i, j] > A.max() / 2 else "black")
-    ax.set_title(title + " — empty cells: not tried in this base", fontsize=9)
-    fig.tight_layout()
-    (kb.notes / "plots").mkdir(parents=True, exist_ok=True)
-    fig.savefig(kb.notes / "plots" / name, dpi=150)
-    plt.close(fig)
-    return name
-
-
-def structure_map(kb, recs, pairs_role):
-    """Network of element roles over all papers: node size = how many elements have the role,
-    edge width = how many links join the two roles, edge label = most used method."""
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        import networkx as nx
-    except ImportError:
-        return None
-    G = nx.Graph()
-    size = Counter(str(e.get("role") or "?") for r in recs.values() for e in as_list(r.get("elements")) if isinstance(e, dict))
-    for (a, b), xs in pairs_role.items():
-        m = Counter(str(l.get("method") or l.get("class")) for _, l in xs).most_common(1)[0][0]
-        G.add_edge(a, b, w=len(xs), label=f"{m} ({len(xs)})")
-    if G.number_of_nodes() < 2:
-        return None
-    if kb.no_plots:
-        return "plot_structure_map.png" if (kb.notes / "plots" / "plot_structure_map.png").exists() else None
-    pos = nx.kamada_kawai_layout(G)
-    fig, ax = plt.subplots(figsize=(8, 6.5))
-    ws = [G[u][v]["w"] for u, v in G.edges()]
-    nx.draw_networkx_edges(G, pos, ax=ax, width=[1 + 4 * w / max(ws) for w in ws], edge_color="#8aa", alpha=0.8)
-    nx.draw_networkx_nodes(G, pos, ax=ax, node_size=[300 + 60 * size.get(n, 1) for n in G.nodes()],
-                           node_color="#4a7fb5", alpha=0.9)
-    nx.draw_networkx_labels(G, pos, ax=ax, font_size=8, font_color="black",
-                            labels={n: f"{n}\n({size.get(n, 0)})" for n in G.nodes()})
-    nx.draw_networkx_edge_labels(G, pos, ax=ax, font_size=6,
-                                 edge_labels={(u, v): G[u][v]["label"] for u, v in G.edges() if G[u][v]["w"] >= 2})
-    ax.set_title("Structure map: element roles and how they are joined (all papers)\n"
-                 "node = role (number of elements) · edge = links between roles · label = most used method (count)", fontsize=9)
-    ax.axis("off")
-    fig.tight_layout()
-    (kb.notes / "plots").mkdir(parents=True, exist_ok=True)
-    fig.savefig(kb.notes / "plots" / "plot_structure_map.png", dpi=150)
-    plt.close(fig)
-    return "plot_structure_map.png"
-
-
-def build_notes(kb, recs, T, journals, plots):
+def build_notes(kb, recs, T, journals):
     N = kb.notes
     rel_by = defaultdict(list)
     for x in T["relations"]:
@@ -1760,13 +1769,24 @@ def build_notes(kb, recs, T, journals, plots):
                 row.append(" ".join(f"[[{i}]]" for i in ids) if len(ids) <= 3 else f"**{len(ids)}** papers")
             other = [f"{v} ({len(i)})" for v, i in cells[fn].items() if v not in cols]
             rows.append(row + [", ".join(other)])
-        heat = heatmap(kb, "plot_function_solution.png", [str(f) for f in fns], cols,
-                       [[len(cells[f].get(v, [])) for v in cols] for f in fns], "Function × solution variant (papers)")
+        # outcome per paper; two items of one paper for the same pair: the worse one counts
+        severity, seen = {o: i for i, o in enumerate(("fails", "partial", "works", "not tested", plots.UNSTATED))}, {}
+        for fn, xs in fn_by.items():
+            for rid, f in xs:
+                o = f.get("outcome") if f.get("outcome") in OUTCOMES else plots.UNSTATED
+                for v in {variant(kb, elem(recs[rid], x)) for x in as_list(f.get("performed_by"))}:
+                    seen[(fn, v, rid)] = min(o, seen.get((fn, v, rid), o), key=severity.get)
+        tried = defaultdict(lambda: defaultdict(Counter))
+        for (fn, v, _), o in seen.items():
+            tried[fn][v][o] += 1
+        heat = draw(kb, "plot_function_solution.png", plots.outcomes, "What was tried for each function, and did it work",
+                    [(fn, sorted(tried[fn].items(), key=lambda x: (-sum(x[1].values()), x[0]))) for fn in fns if tried[fn]])
         write_note(N / "Function x solution.md", "\n".join([
             "# Function × solution (morphological table)", "",
             "Rows: what the objects must do. Columns: solution variants — the element's `principle` if given, otherwise the material "
             "class recognised from the tags of `domain.yaml`, otherwise the first word of the material. Cells: papers. "
-            "**Empty cells are combinations nobody in the base has tried** (or that make no sense) — candidates for gaps.", ""]
+            "The picture shows only combinations that exist, with their outcome. An **empty cell** in the table means that no paper in the base "
+            "reports the combination: it may be a gap, or it may make no sense (glass does not conduct electrons).", ""]
             + ([f"![[{heat}]]", ""] if heat else []) + [mdtable(["function"] + cols + ["other variants"], rows)]))
     # interfaces: which parts are joined to which, by what, and did it hold (aggregated over all papers)
     pairs_role, pairs_var = defaultdict(list), defaultdict(list)
@@ -1786,7 +1806,14 @@ def build_notes(kb, recs, T, journals, plots):
             return (", ".join(f"{L('Link', k)} ({v})" for k, v in m.most_common()),
                     ", ".join(f"{k} {v}" for k, v in o.most_common()),
                     " ".join(f"[[{i}]]" for i in sorted({x[0] for x in xs})))
-        smap = structure_map(kb, recs, pairs_role)
+        cellmap = {}
+        for (a, b), xs in pairs_role.items():
+            if {a.lower(), b.lower()} & (CATCH_ALL | {"?"}):
+                continue
+            pick = lambda k: Counter(str(l[k]) for _, l in xs if l.get(k) and str(l[k]).lower() not in CATCH_ALL).most_common(1)
+            name = (pick("method") or pick("class") or [("method not recorded", 0)])[0][0]
+            cellmap[(a, b)] = (name, Counter(l.get("outcome") if l.get("outcome") in OUTCOMES else plots.UNSTATED for _, l in xs))
+        smap = draw(kb, "plot_structure_map.png", plots.joints, "What is joined to what, how, and does it hold", cellmap)
         write_note(N / "Interfaces.md", "\n".join([
             "# Interfaces — what is joined to what, and how", "",
             "Aggregated over all papers: every link between two elements. By role (which parts meet) and by material / principle "
@@ -1804,7 +1831,6 @@ def build_notes(kb, recs, T, journals, plots):
         for m in as_list(r.get("metrics")):
             if isinstance(m, dict) and m.get("quantity"):
                 met_by[m["quantity"]].append((rid, m))
-    skipped = plots.get("_skipped", {})
     for q, xs in met_by.items():
         body = [f"# Quantity: {q}", "", f"Unit in this base: **{qty.get(q, '?')}**", "", *digest(recs, [x[0] for x in xs]), ""]
         nums = key_numbers(kb, recs, [], pairs=xs)
@@ -1813,17 +1839,23 @@ def build_notes(kb, recs, T, journals, plots):
         nocond = sorted({rid for rid, m in xs if not m.get("condition")})
         if nocond:
             body += [f"Values without a condition (hard to compare): " + " ".join(f"[[{i}]]" for i in nocond), ""]
+        skipped = []
+        if qty.get(q, "text") != "text":
+            pts, skipped, factor = strip_rows(kb, recs, xs)
+            pic = draw(kb, f"plot_metric_{slug(q)}.png", plots.strip, f"{q.replace('_', ' ')} by solution".capitalize(),
+                       f"{q.replace('_', ' ')} ({qty[q]})", pts, factor, levels_of(kb, factor), low=q in as_list(kb.domain.get("lower_is_better")),
+                       log=kb.is_log(q), target=kb.target(q))
+            body += [f"![[{pic}]]", ""] if pic else []
         by_fn = [(fn, R) for fn, D in results.items() for qq, R in D.items() if qq == q]
         for fn, R in by_fn:
-            body += [f"## By solution — {L('Function', fn)}", *result_rows(kb, fn, q, R)]
-        if ("metric", q) in plots:
-            body += [f"![[{plots[('metric', q)]}]]", ""]
-        body += [full_table("Every value", ["paper", "year", "value", "unit", "type", "condition", "page"],
-                            [[f"[[{rid}]]", recs[rid].get("year"), m.get("value"), m.get("unit"), m.get("value_type") or "",
+            body += [f"## By solution — {L('Function', fn)}", *result_rows(kb, fn, q, R, picture=False)]
+        body += [full_table("Every value", ["paper", "year", "solution", "sample", "value", "unit", "type", "factors", "condition", "page"],
+                            [[f"[[{rid}]]", recs[rid].get("year"), metric_solution(kb, recs[rid], m), m.get("sample"),
+                              m.get("value"), m.get("unit"), m.get("value_type") or "", shown_factors(kb, m),
                               (m.get("condition") or "") + (" (from figure)" if m.get("from_figure") else ""), m.get("page")]
                              for rid, m in sorted(xs, key=lambda x: -(recs[x[0]].get("year") or 0))])]
-        if skipped.get(q):
-            body += ["## Not plotted", mdtable(["paper", "reason"], [[f"[[{a}]]", b] for a, b in skipped[q]])]
+        if skipped:
+            body += ["## Not plotted", mdtable(["paper", "reason"], [[f"[[{a}]]", b] for a, b in skipped])]
         write_note(N / "hubs" / "quantity" / f"Quantity - {slug(q)}.md", "\n".join(body))
     pr_by = defaultdict(list)
     for rid, r in recs.items():
@@ -1858,29 +1890,27 @@ def build_notes(kb, recs, T, journals, plots):
     rv = [(rid, r["review_map"]) for rid, r in sorted(recs.items()) if isinstance(r.get("review_map"), dict)]
     write_note(N / "Review map.md", "\n".join(["# Review map", ""] + [
         f"## [[{rid}]]\n" + "\n".join(f"**{k}:** {cell(v)}" for k, v in m.items()) + "\n" for rid, m in rv]))
-    maps = [v for k, v in plots.items() if isinstance(k, tuple) and k[0] == "map"]
+    maps = [ln for pair in as_list(kb.domain.get("plot_pairs")) if isinstance(pair, list) and len(pair) == 2
+            for ln in map_section(kb, recs, *pair)]
     write_note(N / "Property map.md", "\n".join(["# Property maps", "",
-               "One point per paper (first reported value of each quantity). Pairs are set in `domain.yaml → plot_pairs`. "
-               "Conditions differ between papers — check the quantity pages before drawing conclusions.", ""]
-               + [f"![[{m}]]" for m in maps] + ([] if maps else ["_No pair with ≥ 2 papers yet._"])))
-    build_journal_note(kb, recs, journals, plots)
+               "One mark per **sample**: both values come from the same specimen (`sample`), never across different values of a comparison factor (`factors`). "
+               "Hollow marks: the card has one value of each quantity but no `sample`, or a factor is stated for one of the two only, so the pairing is an assumption. "
+               "Colour: solution. Pairs: `domain.yaml → plot_pairs`; the shaded zone: `project.yaml → targets`.", ""]
+               + (maps or ["_No paper reports both quantities of a pair yet._"])))
+    build_journal_note(kb, recs, journals)
     build_anatomy(kb, recs)
     H, syns = hub_evidence(recs), load_syntheses(kb)
     link_syntheses(kb, recs, H, syns)
     build_index(kb, recs, T, hubs, el_by, ln_by, env_by, prep_by, met_by, pr_by, synthesis_lines(H, syns))
 
 
-def build_journal_note(kb, recs, journals, plots):
+def build_journal_note(kb, recs, journals):
     recent = int(kb.project.get("recent_years", 3))
     s = ["# Journals", "",
          f"{len(journals)} journals · {len(recs)} papers. Status and rank from OpenAlex (2-year mean citedness ≈ impact-factor-like; "
          "h-index of the journal). SJR quartile / impact factor only if you put `journal_ranks.csv` or a Scimago export into the knowledge base folder.",
          "", "Focus of the papers comes from three sources: **auto** = category / object type on the card; **folder** = folder of the PDF; "
          "**keywords** = `project.yaml → focus_keywords`.", ""]
-    if "journals_counts" in plots:
-        s += [f"![[{plots['journals_counts']}]]", ""]
-    if "journals_years" in plots:
-        s += [f"![[{plots['journals_years']}]]", ""]
     s += ["## All journals", mdtable(["journal", "papers", "high rel.", f"last {recent} y", "years", "status", "APC USD",
                                       "2-yr citedness", "h", "SJR Q", "IF", "focus (auto)", "focus (folder)", "focus (keywords)"],
                                      [[L("Journal", j["journal"]), j["n_papers"], j["high_relevance"], j["recent"], j["years"], j["status"],
@@ -2257,9 +2287,11 @@ def cmd_build(kb):
     journals = journal_table(kb, recs, fetch=False) if recs else []
     if journals:
         write_csv(jp, journals)
-    plots = build_plots(kb, recs, journals)
     build_xlsx(kb, T, journals)
-    build_notes(kb, recs, T, journals, plots)
+    build_notes(kb, recs, T, journals)
+    drop_stale_plots(kb)
+    if not plots.pyplot():
+        print("(matplotlib missing — no plots)")
     warn, newv = cmd_check(kb, quiet=True)
     print(f"built {len(recs)} papers → notes/, tables/, knowledge_base.xlsx · check: {len(warn)} warnings, {len(newv)} new terms")
 

@@ -68,7 +68,9 @@ quantities:
   degradation: text
   other: text
 log_quantities: [youngs_modulus, storage_modulus, conductivity, ionic_conductivity, viscosity, molecular_weight]
-plot_pairs: [[youngs_modulus, conductivity], [youngs_modulus, max_strain], [water_content, youngs_modulus]]
+# The next two are empty on purpose: they are found in YOUR papers, at setup and again as papers are added (references/factors.md).
+plot_pairs: []            # two quantities whose trade-off matters: [[quantity_a, quantity_b]]
+factors: {}               # what must agree before two numbers are compared: {name: {values: {label: [words in `condition`]}}}
 
 test_levels: [molecule, material, device, biological, model]
 test_types: [mechanical, rheology, electrical, electrochemical, chemical, spectroscopy, structural, thermal, optical,

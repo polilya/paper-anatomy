@@ -1,7 +1,7 @@
 # Journal analysis
 
 `kb.py journals` → OpenAlex (free, no key) for every card with a DOI; cached in `_cache/openalex/`. Then `kb.py build`
-writes `notes/Journals.md`, `Journal - <name>` hubs, `tables/journals.csv`, the Excel sheet *Journals* and two plots.
+writes `notes/Journals.md`, `Journal - <name>` hubs, `tables/journals.csv`, and the Excel sheet *Journals*.
 
 ## What is collected
 - per journal: papers in the base, high-relevance papers, papers in the last `recent_years`, years, publisher;

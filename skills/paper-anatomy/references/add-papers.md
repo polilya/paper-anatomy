@@ -36,10 +36,10 @@ Follow `card-schema.md` (all fields) and `deconstruction.md` (object). Order:
    scope, say so in the report instead of extracting it, and ask whether the scope should change.
    For every link and interaction record the **outcome and its evidence** (what was shown, numbers, conditions) — this is what later makes hubs comparable and syntheses possible (`synthesis.md`).
 4. `tests` — every test, with `level`, `type`, `target` (element id / link `a–b` / environment entity).
-5. `metrics` — numbers in the unit of `domain.yaml → quantities` (convert; write the original in `condition`).
+5. `metrics` — each with `sample` and the `factors` of this base (`card-schema.md`); numbers in the unit of `domain.yaml → quantities` (convert; write the original in `condition`).
 6. The lens of the category (`design_rules`, `process_window` + `lab_compat`, `review_map`, `transfer`, `bio`).
 7. `builds_on` if it continues another paper in the base; loose links → `relations_manual.csv` (`a,b,type,note`).
-8. `kb.py check` → fix; NEW-VOCAB → map or ask; `kb.py figures`, `kb.py build`.
+8. `kb.py check` → fix; NEW-VOCAB → map or ask; `FACTOR?` / `PAIR?` / `UNUSED` → one proposal to the user (`factors.md`): new papers may bring a parameter the first ones did not have; `kb.py figures`, `kb.py build`.
 
 Protocols (how exactly something was measured) are a separate permission: `protocols.md`.
 
