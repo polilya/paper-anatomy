@@ -36,7 +36,7 @@ nobody tried for function F?", "which numbers are comparable for quantity Q?".
 | one paper | `notes/papers/<ID>.md` (figure, summary, structure graph, tests, numbers, protocols) |
 | all papers on a tag / category / lab / journal | the link on the paper page → the hub page |
 | how a part is made or joined in all papers | `Element - …`, `Link - …`, `Prep - …` hubs |
-| numbers compared | `Quantity - …` pages (plot + table), `Property map` |
+| numbers compared | `Quantity - …` pages (plot: one row per solution; colour = the condition that matters in your topic, found in your papers), `Property map` (one mark per sample, your target shaded) |
 | what was tried for each function, what was not | `Function x solution` |
 | how to measure something | `Protocols - …` pages |
 | written answers: what holds, what it means for you, what is missing | `Index` → *Syntheses*; banner on top of a hub page |

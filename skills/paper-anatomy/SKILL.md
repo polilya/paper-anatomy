@@ -18,6 +18,7 @@ asking the user, if `kb.py` reports them missing).
 3. **Brief first, deep only with permission.** New papers get brief cards. Then run `kb.py triage`, show the table with your recommendation per paper, and **stop**. Deep analysis and protocol extraction start only for the papers the user names.
 4. **Ask before costly or outward steps**: deep analysis of many papers, mining review reference lists, downloading PDFs, installing packages, changing the schema. Say what and how much, then wait.
 5. **Vocabulary grows only with consent.** `kb.py check` prints `NEW-VOCAB` for terms missing from `domain.yaml`. Map them to an existing term or ask the user ("add `laser welding` as a thermal link method?") before editing `domain.yaml`.
+   The same holds for quantities, property pairs and comparison factors: they are **taken from the user's papers**, at setup and again when new papers bring something new, never from a field you know or from an example in this skill. A template only lends names (`references/factors.md`).
 6. **Cards are the source of truth.** Never hand-edit generated files (`notes/`, `tables/`, `knowledge_base.xlsx`). Text below `📝 My notes` in any note belongs to the user and survives rebuilds.
 7. **Language**: cards in English, except `focus.text`, written in `project.yaml → focus_language`. Talk to the user in their language. All plot text in English.
 8. **Privacy**: on first use, tell the user once that PDF text is sent to the AI model; unpublished manuscripts or confidential reports should not go into the inbox unless they accept that.
@@ -33,6 +34,7 @@ asking the user, if `kb.py` reports them missing).
 | "How did they measure X", "write out the method", "build our protocol" | `references/protocols.md` |
 | Questions to the base: compare, gaps, "what do my papers say about…" | `references/analysis-recipes.md` |
 | "Summarise / review X", a question needing ≥ 4 papers, after a deep batch, or "why are my hub pages only tables?" | `references/synthesis.md` |
+| Which conditions make numbers comparable; `FACTOR?` / `PAIR?` / `UNUSED` lines in `check`; the plots do not separate what matters | `references/factors.md` |
 | Journals, ranks, "where should I publish" | `references/journals.md` |
 | "Show me the parts of the object", "which solution works best for X", graph view is cluttered | `references/anatomy.md` |
 | User new to AI tools, or asks how the base works / how to navigate it | `references/explain-to-user.md` |
@@ -49,7 +51,7 @@ asking the user, if `kb.py` reports them missing).
 | `kb.py candidates` | comparison hubs with enough outcomes and numbers for a written synthesis; flags syntheses with new papers |
 | `kb.py figures` | thumbnail of Fig. 1 per paper (`figures/<ID>_manual.png` from the user always wins) |
 | `kb.py journals` | fetch journal metadata (status, APC, citedness) → journal analysis |
-| `kb.py check` / `build` / `status` / `all` | validate / generate everything / counts / ingest+figures+build |
+| `kb.py check` / `build` / `status` / `all` | validate + suggest factors, pairs, unused terms / generate everything / counts / ingest+figures+build |
 | `kb.py build --no-plots` | fast rebuild after one paper: keeps the PNGs already drawn |
 | `kb.py graph` | colour groups + filter for the Obsidian graph view (parts, solutions, methods, papers); ask before running, it rewrites `.obsidian/graph.json` (backup kept) |
 

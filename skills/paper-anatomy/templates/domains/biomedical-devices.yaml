@@ -73,7 +73,9 @@ quantities:
   other: text
 lower_is_better: [positioning_error, response_time, temperature_rise]
 log_quantities: [youngs_modulus, bending_stiffness, impedance, fatigue_cycles]
-plot_pairs: [[diameter, bending_angle], [youngs_modulus, max_strain]]
+# The next two are empty on purpose: they are found in YOUR papers, at setup and again as papers are added (references/factors.md).
+plot_pairs: []            # two quantities whose trade-off matters: [[quantity_a, quantity_b]]
+factors: {}               # what must agree before two numbers are compared: {name: {values: {label: [words in `condition`]}}}
 
 test_levels: [material, device, biological, model]
 test_types: [mechanical, electrical, electrochemical, chemical, structural, thermal, optical, adhesion, stability,

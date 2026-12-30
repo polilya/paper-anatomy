@@ -32,6 +32,7 @@ What you understood, so the user can correct it before anything is built:
   the set (e.g. "a soft electrode array: substrate, conductor, insulation, contact to the tissue").
 - **What is done with it**: made / characterised / tested in vitro / in vivo / modelled — with counts ("7 of 10 test in vivo").
 - **Shared methods and quantities**: the measurements most papers report, with units (from the survey).
+- **What makes their numbers differ**: circumstances of measurement that vary between these papers and change the reported values, with paper numbers (`factors.md`). Only what you saw in the papers.
 - **How they differ**: 2–4 groups (e.g. "hydrogel conductors (3), conductive elastomers (4), coated metal (2)"),
   each with paper numbers from the survey.
 - **Outliers**: papers that do not fit the common picture.
@@ -53,8 +54,8 @@ Ask in this order, adapting the wording to the field:
    [default: the parts present in most papers]
 3. **Connections and conditions.** "Papers N, M test <bonding / delamination / swelling / sterilisation / in vivo
    durability>. Which of these questions are yours?" → `scope`, later `links` and `interactions` detail.
-4. **Numbers to compare.** "The quantities most papers report: <list with units>. Which do you want side by side?
-   Any that you need and no paper here reports?" → `scope.in_focus`, and the quantities kept in `domain.yaml`.
+4. **Numbers to compare.** (Also ask for the values their own design needs → `project.yaml → targets`, shaded in the plots.) "The quantities most papers report: <list with units>. Which do you want side by side?
+   Any that you need and no paper here reports? These were measured under <circumstance: values seen, paper numbers>: which must match for you before two numbers are comparable?" → `scope.in_focus`, and the quantities kept in `domain.yaml`.
 5. **What to skip.** Name concrete side topics found in the set ("Paper 6 spends half its length on the surgical
    procedure, paper 9 on signal processing"): "keep as context or skip?" → `scope.out_of_scope`. [default: context]
 6. **Relevance.** Propose high / medium / low criteria in one line each, from the answers so far → "ok or change?"
@@ -77,7 +78,7 @@ will start from and why. Wait for "ok".
 2. Brief cards for them (`add-papers.md`), relevance against the agreed criteria.
 3. `kb.py check` → collect `NEW-VOCAB` terms. Propose ONE diff for `domain.yaml`: categories, object types, tags,
    element roles (= the core parts), functions, link methods, environment entities, quantities + SI units (those in
-   focus), plot pairs, protocol checklists. Remove template terms that are out of scope. Show it as a short list, ask, then write.
+   focus), plot pairs and **comparison factors** (`factors.md`), protocol checklists. Quantities, pairs and factors come from the papers: remove every template term that none of them uses. Show it as a short list, ask, then write.
    In the same diff propose `anatomy` (`references/anatomy.md`): its nodes are the core parts, plus parts you
    **suggest** in addition (◆, one line why each matters); set `project.yaml → focus_requested` (★) to the parts
    the user put in focus (step 3, question 2). Also `element_columns` per role.

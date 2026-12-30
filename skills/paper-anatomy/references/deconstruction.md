@@ -40,7 +40,7 @@ elements:
   - {id: E3, name: force sensor, role: sensor, kind: functional, material: "FBG fibre", page: p3,
      preparation: {method: in-mould sensor embedding, key: true, steps: [...], parameters: "...", page: p3}}
 functions:
-  - {id: F1, function: bend or steer, performed_by: [E1, E2], metric: "90° at 2 N (p5)", page: p5}
+  - {id: F1, function: bend or steer, performed_by: [E1, E2], metric: "90° at 2 N (p5)", outcome: works, page: p5}
 links:
   - {a: E2, b: E1, class: mechanical, method: knot / suture, transmits: force, outcome: works,
      numbers: [{quantity: force, value: 5, unit: N, condition: "pull-out", page: p6}], page: p3}
@@ -55,6 +55,7 @@ interactions:
 - Tie numbers to what they measure: a metric with `function: F1` is compared by the solution of the elements performing F1 (function hubs, `Function - …` → *Results by solution*, `tables/function_results.csv`).
 - `links.class`: mechanical · covalent · non-covalent · adhesive · thermal · electrical · fluidic · biological · other. `method` from `domain.yaml → link_methods`. `preparation` = surface treatment or extra step for this joint. `outcome`: works / partial (holds dry, fails wet; weaker than the alternative) / fails / not tested.
 - `interactions.entity` from `domain.yaml → environment_entities`.
+- `functions.outcome`: works / partial / fails / not tested, as shown in the paper; leave it out when the paper does not let you judge.
 - Functions: short normalised phrases from `domain.yaml → functions`, so that the same function in two papers lands on the same hub row.
 
 ## When is preparation "key"?

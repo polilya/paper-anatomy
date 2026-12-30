@@ -26,10 +26,10 @@ flowchart LR
 - **Brief first, deep on request.** All new papers get a short card; Claude then shows a table with a recommendation and waits until you pick which papers to analyse in depth.
 - **The studied object taken apart.** Whatever a paper builds or studies — a catheter, a thin-film electrode, a hydrogel, an organoid model, a finite-element model — is broken down into its *components*, their *functions*, the *joints* between them (mechanical, chemical, adhesive, thermal, electrical, fluidic, biological) and its *interactions with the environment*. It starts coarse: only the 3–7 main parts you name at setup; Claude asks before detailing a part further, depending on your focus. How a component is made is recorded in detail only when it is non-obvious or the point of the paper.
 - **Comparison across papers**, generated from the cards:
-  - *structure* — a map of which components meet which and how they are joined; interfaces by material pair; every use of a joining method and whether it held;
+  - *structure* — which components meet which, how they are joined and whether the joint held; interfaces by material pair; every use of a joining method and whether it held;
   - *materials* — every implementation of a component role with material, dimensions, how it was made and reported properties;
-  - *function × solution* — what has been tried for each function, and the empty cells nobody has tried;
-  - *numbers* — plots of each reported quantity across papers and years, property maps (only comparable values);
+  - *function × solution* — what has been tried for each function and whether it worked;
+  - *numbers* — each reported quantity by solution, split by the conditions that matter in your topic (found in your papers, not preset), property maps that pair values of the same sample, your target zone shaded;
   - *methods* — measurement protocols side by side (on request), with a checklist for your own protocol.
 - **Written syntheses, not only tables.** Ask a question about a topic and Claude writes a short answer from the comparison pages: what was collected, key numbers, numbered conclusions with sources, what it means for your project, what is missing. It is linked from the topic's pages and flagged when new papers arrive; after each batch Claude proposes up to three topics with enough evidence.
 - **Pages to click through** in Obsidian (paper pages and hubs, graph view), an **Excel workbook** with every table, CSV files.

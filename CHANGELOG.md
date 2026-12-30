@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-30
+Plots that answer a question, with parameters taken from the user's papers.
+- **Comparison factors** (`domain.yaml → factors`, `references/factors.md`): the conditions that must agree before two numbers are compared. None is built in: they are found in the seed papers, agreed with the user and extended when new papers bring new ones. Numeric factors with `bins`.
+- `kb.py check` suggests from the cards: `FACTOR?` (values that differ for a reason no factor names), `PAIR?` (quantities reported together), `UNUSED` (template terms no paper uses). `plot_pairs` in the templates are empty now.
+- Quantity and function pages: one row per solution, one mark per value, colour and shape = the factor that separates the values, log axis when they span > 100×, median and order within one factor value. Replaces the value-by-year scatter (`plots.by_year` is gone) and the bar plot.
+- Property map **fixed**: it paired the first value of each quantity in a paper, which could belong to different samples. Now one mark per `sample`, never across different factor values; assumed pairs are hollow, unpaired papers are listed with the reason.
+- Function × solution: bars by outcome, only combinations that exist. Structure map: part × part matrix with method and outcomes (networkx no longer needed).
+- New optional card fields: `metrics.sample`, `metrics.factors`, `metrics.element`, `functions.outcome`. New setting: `project.yaml → targets`. Older cards work; a factor value is read from `condition` when it is unambiguous.
+- Journal plots removed (the table stays). Pictures no note uses any more are deleted from `notes/plots`.
+- Drawing moved to `scripts/plots.py`.
+
 ## 0.4.0 — 2026-11-26
 Start simple, detail where the user's focus is.
 - First contact: before the setup interview Claude says what the base can do — cards, taking papers apart, written syntheses — with examples of syntheses from the original base (`explain-to-user.md` → *What you can do*).

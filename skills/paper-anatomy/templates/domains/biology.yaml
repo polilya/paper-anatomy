@@ -48,7 +48,9 @@ quantities:
   capsule_thickness: m
   other: text
 log_quantities: [substrate_modulus, cell_density]
-plot_pairs: [[substrate_modulus, viability]]
+# The next two are empty on purpose: they are found in YOUR papers, at setup and again as papers are added (references/factors.md).
+plot_pairs: []            # two quantities whose trade-off matters: [[quantity_a, quantity_b]]
+factors: {}               # what must agree before two numbers are compared: {name: {values: {label: [words in `condition`]}}}
 
 test_levels: [cellular, tissue, animal, human, model]
 test_types: [viability, morphology, gene-expression, protein-expression, electrophysiology, imaging, histology,
